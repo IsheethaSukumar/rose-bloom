@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D ASCII & Particle Blooming Rose</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <!-- Three.js r128 & OrbitControls via CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #050508;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: #f8fafc;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      background: radial-gradient(circle at 50% 45%, rgba(45, 16, 32, 0.22) 0%, rgba(5, 5, 8, 1) 68%);
+    }
+
+    /* Subtle floating glassmorphism UI */
+    .glass-panel {
+      background: rgba(14, 14, 20, 0.58);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+
+    /* Custom sleek range slider */
+    input[type="range"].bloom-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"].bloom-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffb7c5;
+      box-shadow: 0 0 12px rgba(255, 183, 197, 0.85);
+      border: 2px solid #050508;
+      cursor: pointer;
+      transition: transform 0.15s ease, background-color 0.2s ease;
+    }
+
+    input[type="range"].bloom-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.2);
+    }
+
+    input[type="range"].bloom-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffb7c5;
+      box-shadow: 0 0 12px rgba(255, 183, 197, 0.85);
+      border: 2px solid #050508;
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .swatch-btn {
+      transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+    }
+    .swatch-btn:hover {
+      transform: scale(1.15);
+    }
+    .swatch-btn.active {
+      border-color: rgba(255, 255, 255, 0.95);
+      transform: scale(1.18);
+      box-shadow: 0 0 14px rgba(255, 255, 255, 0.45);
+    }
+
+    .style-btn {
+      transition: all 0.2s ease;
+    }
+    .style-btn.active {
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 0.45; transform: scale(0.95); }
+      50% { opacity: 1; transform: scale(1.15); }
+    }
+    .status-dot {
+      animation: pulseDot 2s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body>
+  <!-- Full-viewport 3D WebGL Canvas -->
+  <div id="canvas-container"></div>
+
+  <!-- Minimal top status badge -->
+  <div class="fixed top-4 left-4 right-4 sm:top-6 sm:left-6 z-20 pointer-events-none flex items-center justify-between">
+    <div class="glass-panel rounded-full px-3.5 py-1.5 flex items-center gap-2.5 pointer-events-auto">
+      <span id="phase-dot" class="w-2 h-2 rounded-full bg-pink-400 status-dot"></span>
+      <span id="phase-label" class="mono text-[11px] tracking-wider uppercase text-pink-100/85">Phase 1 · Swarm</span>
+    </div>
+    <div class="hidden sm:flex glass-panel rounded-full px-3.5 py-1.5 items-center gap-2 text-[11px] text-white/55 pointer-events-auto">
+      <span>Drag to rotate</span>
+      <span class="opacity-40">•</span>
+      <span>Scroll to zoom</span>
+    </div>
+  </div>
+
+  <!-- Bottom Floating Glass Control Bar -->
+  <div class="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-20 w-[94vw] max-w-3xl">
+    <div class="glass-panel rounded-2xl px-3.5 py-3 sm:px-5 sm:py-3.5 flex flex-col md:flex-row items-center justify-between gap-3 md:gap-4">
+
+      <!-- Left: Replay + Bloom Slider -->
+      <div class="flex items-center gap-3 w-full md:w-auto flex-1">
+        <button
+          id="btn-replay"
+          title="Replay 3-Phase Animation"
+          class="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-xs font-medium text-white transition shrink-0 cursor-pointer border border-white/10"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+          <span>Replay</span>
+        </button>
+
+        <div class="flex items-center gap-2.5 flex-1 min-w-[140px]">
+          <span class="text-[11px] uppercase tracking-wider text-white/60 mono shrink-0">Bloom</span>
+          <input
+            id="bloom-slider"
+            type="range"
+            min="0"
+            max="100"
+            value="0"
+            step="0.5"
+            class="bloom-slider w-full"
+          />
+          <span id="bloom-value" class="text-[11px] mono text-pink-200 w-9 text-right shrink-0">0%</span>
+        </div>
+      </div>
+
+      <!-- Divider (Desktop) -->
+      <div class="hidden md:block w-px h-6 bg-white/10"></div>
+
+      <!-- Middle: Style Mode Toggle -->
+      <div class="flex items-center gap-1 bg-black/35 p-1 rounded-xl border border-white/5 w-full md:w-auto justify-center">
+        <button data-mode="particles" class="style-btn flex-1 md:flex-none px-2.5 py-1 rounded-lg text-[11px] font-medium text-white/60 hover:text-white cursor-pointer">
+          Particles
+        </button>
+        <button data-mode="ascii" class="style-btn flex-1 md:flex-none px-2.5 py-1 rounded-lg text-[11px] font-medium text-white/60 hover:text-white cursor-pointer mono">
+          ASCII
+        </button>
+        <button data-mode="hybrid" class="style-btn active flex-1 md:flex-none px-2.5 py-1 rounded-lg text-[11px] font-medium text-white/60 hover:text-white cursor-pointer">
+          Hybrid
+        </button>
+      </div>
+
+      <!-- Divider (Desktop) -->
+      <div class="hidden md:block w-px h-6 bg-white/10"></div>
+
+      <!-- Right: Color Palette Swatches -->
+      <div class="flex items-center gap-2.5 shrink-0" id="palette-container" aria-label="Color Palettes">
+        <button data-palette="rose" title="Rose Pink" class="swatch-btn active w-5 h-5 rounded-full border-2 border-transparent cursor-pointer" style="background: linear-gradient(135deg, #ffe0e9, #ff6b9d, #9d174d);"></button>
+        <button data-palette="crimson" title="Deep Crimson" class="swatch-btn w-5 h-5 rounded-full border-2 border-transparent cursor-pointer" style="background: linear-gradient(135deg, #ff758f, #d90429, #590d22);"></button>
+        <button data-palette="blue" title="Midnight Blue" class="swatch-btn w-5 h-5 rounded-full border-2 border-transparent cursor-pointer" style="background: linear-gradient(135deg, #caf0f8, #48cae4, #1d3557);"></button>
+        <button data-palette="gold" title="Golden Champagne" class="swatch-btn w-5 h-5 rounded-full border-2 border-transparent cursor-pointer" style="background: linear-gradient(135deg, #fff3c4, #f4a261, #7f4f24);"></button>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CONFIGURATION & COLOR PALETTES
+      // =========================================================================
+      const PALETTES = {
+        rose: {
+          name: 'Rose Pink',
+          core: new THREE.Color('#8f153e'),     // Deep velvety crimson/magenta inner core
+          mid: new THREE.Color('#ff5d94'),      // Luminous rose pink
+          edge: new THREE.Color('#ffe0e9'),     // Soft blush highlight at curled edges
+          accent: '#ffb7c5',
+          glowRgba: 'rgba(62, 18, 38, 0.25)'
+        },
+        crimson: {
+          name: 'Deep Crimson',
+          core: new THREE.Color('#4a0414'),
+          mid: new THREE.Color('#d90429'),
+          edge: new THREE.Color('#ff8fa3'),
+          accent: '#ff758f',
+          glowRgba: 'rgba(68, 10, 20, 0.28)'
+        },
+        blue: {
+          name: 'Midnight Blue',
+          core: new THREE.Color('#132257'),
+          mid: new THREE.Color('#38bdf8'),
+          edge: new THREE.Color('#e0f2fe'),
+          accent: '#7dd3fc',
+          glowRgba: 'rgba(12, 34, 68, 0.28)'
+        },
+        gold: {
+          name: 'Golden Champagne',
+          core: new THREE.Color('#6b3b12'),
+          mid: new THREE.Color('#f4a261'),
+          edge: new THREE.Color('#fff5d6'),
+          accent: '#f9c784',
+          glowRgba: 'rgba(64, 38, 14, 0.24)'
+        }
+      };
+
+      const STEM_COLORS = {
+        dark: new THREE.Color('#1f513b'),
+        mid: new THREE.Color('#2d6a4f'),
+        bright: new THREE.Color('#52b788'),
+        thorn: new THREE.Color('#74c69d')
+      };
+
+      let currentPaletteKey = 'rose';
+      let currentMode = 'hybrid'; // 'particles' | 'ascii' | 'hybrid'
+
+      // Animation Timeline (seconds)
+      const T_SWARM_END = 3.0;
+      const T_ASSEMBLE_END = 7.0;
+      const T_BLOOM_END = 12.2;
+
+      let animTime = 0;
+      let manualBloomOverride = null; // null when automatic sequence controls bloom
+      let clock = new THREE.Clock();
+
+      // Particle counts (~21,500 total for dense, silky-smooth 60fps rendering)
+      const PETAL_LAYERS = 15;
+      const POINTS_PER_PETAL_BASE = 1100;
+      const STEM_COUNT = 2600;
+      const LEAF_COUNT = 1600; // per leaf (2 leaves)
+      const AMBIENT_COUNT = 600;
+
+      // =========================================================================
+      // 2. THREE.JS SCENE, CAMERA, RENDERER & CONTROLS
+      // =========================================================================
+      const container = document.getElementById('canvas-container');
+      const scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x050508, 0.032);
+
+      const camera = new THREE.PerspectiveCamera(
+        45,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        120
+      );
+      camera.position.set(0, 2.2, 10.8);
+
+      const renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        powerPreference: 'high-performance'
+      });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setClearColor(0x050508, 1);
+      container.appendChild(renderer.domElement);
+
+      const controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.055;
+      controls.enablePan = false;
+      controls.minDistance = 4.0;
+      controls.maxDistance = 24.0;
+      controls.target.set(0, 0.15, 0);
+      controls.update();
+
+      // Root group for gentle floating / breathing / slow rotation
+      const roseGroup = new THREE.Group();
+      scene.add(roseGroup);
+
+      // =========================================================================
+      // 3. PROCEDURAL CANVAS TEXTURES (Glow Dots & Crisp ASCII Sprites)
+      // =========================================================================
+      function createGlowDotTexture() {
+        const size = 64;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+
+        const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+        grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+        grad.addColorStop(0.22, 'rgba(255, 255, 255, 0.85)');
+        grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.22)');
+        grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      function createAsciiAtlasTexture(charList) {
+        const cellSize = 64;
+        const cols = charList.length;
+        const canvas = document.createElement('canvas');
+        canvas.width = cellSize * cols;
+        canvas.height = cellSize;
+        const ctx = canvas.getContext('2d');
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold 42px "JetBrains Mono", monospace';
+
+        for (let i = 0; i < cols; i++) {
+          const cx = i * cellSize + cellSize / 2;
+          const cy = cellSize / 2 + 2;
+
+          // Subtle luminous halo around each glyph
+          const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, cellSize * 0.42);
+          grad.addColorStop(0, 'rgba(255,255,255,0.28)');
+          grad.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(i * cellSize, 0, cellSize, cellSize);
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(charList[i], cx, cy);
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.needsUpdate = true;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        return tex;
+      }
+
+      const ASCII_CHARS = ['.', '*', '+', 'o', '~', ':'];
+      const dotTexture = createGlowDotTexture();
+      const asciiAtlasTexture = createAsciiAtlasTexture(ASCII_CHARS);
+
+      // =========================================================================
+      // 4. MATHEMATICALLY RICH 3D PARAMETRIC ROSE GENERATOR
+      // =========================================================================
+      // Each particle stores:
+      //  - swarmPos (initial horizontal floating stardust/code position)
+      //  - budPos   (closed 3D rosebud / stem position)
+      //  - bloomPos (fully opened 3D blooming rose position)
+      //  - delay    (per-particle morph delay so assembly sweeps organically)
+      //  - phase    (random oscillation offset)
+      //  - isPetal  (boolean to recolor dynamically on palette switch)
+      //  - colorMix (0 = core, 0.5 = mid, 1 = curled outer edge)
+      //  - charIdx  (0..5 ASCII glyph index)
+      //  - isAscii  (used for hybrid mode split)
+
+      const positions = [];
+      const colors = [];
+      const sizes = [];
+      const charIndices = [];
+      const isAsciiFlags = [];
+
+      const swarmPositions = [];
+      const budPositions = [];
+      const bloomPositions = [];
+      const morphDelays = [];
+      const oscPhases = [];
+      const isPetalFlags = [];
+      const colorMixes = [];
+      const baseSizes = [];
+
+      const tempColor = new THREE.Color();
+
+      function pushParticle(opts) {
+        const {
+          sx, sy, sz,
+          bx, by, bz,
+          ox, oy, oz,
+          r, g, b,
+          size,
+          delay,
+          isPetal,
+          colorMix,
+          asciiProb
+        } = opts;
+
+        positions.push(sx, sy, sz);
+        swarmPositions.push(sx, sy, sz);
+        budPositions.push(bx, by, bz);
+        bloomPositions.push(ox, oy, oz);
+
+        colors.push(r, g, b);
+        baseSizes.push(size);
+        sizes.push(size);
+        morphDelays.push(delay);
+        oscPhases.push(Math.random() * Math.PI * 2);
+        isPetalFlags.push(isPetal ? 1 : 0);
+        colorMixes.push(colorMix);
+
+        charIndices.push(Math.floor(Math.random() * ASCII_CHARS.length));
+        isAsciiFlags.push(Math.random() < asciiProb ? 1 : 0);
+      }
+
+      // Helper: graceful curved stem centerline
+      function getStemCenter(t) {
+        // t = 0 (bottom of stem) -> t = 1 (base of rose calyx)
+        const y = -3.85 + t * 4.15;
+        const x = Math.sin(t * Math.PI * 1.15) * 0.42 - 0.14;
+        const z = Math.cos(t * Math.PI * 0.9) * 0.18 - 0.12;
+        return { x, y, z };
+      }
+
+      // --- A. Generate Multi-Layered Spiraling Rose Petals ---
+      const goldenAngle = 2.39996323; // ~137.5 degrees for realistic phyllotaxis spiral
+      const petalHeadCenterY = 0.65;
+
+      for (let layer = 0; layer < PETAL_LAYERS; layer++) {
+        const lt = layer / (PETAL_LAYERS - 1); // 0 (inner tight bud core) -> 1 (outer wide petals)
+        const layerAngleOffset = layer * goldenAngle;
+        const petalArcWidth = 1.05 + lt * 0.85; // Inner petals wrap tightly, outer petals fan broader
+        const pointCount = Math.floor(POINTS_PER_PETAL_BASE * (0.78 + lt * 0.45));
+
+        for (let i = 0; i < pointCount; i++) {
+          // Slight bias toward outer petal edges for luminous sculpted rim definition
+          const uRaw = Math.random();
+          const u = uRaw * 2 - 1; // -1..1 across petal width
+          const vRaw = Math.random();
+          const v = Math.pow(vRaw, 0.72); // 0 (base) -> 1 (tip/lip)
+
+          // Heart-shaped natural petal contour width
+          const edgeShape = Math.sin(Math.pow(v, 0.68) * Math.PI);
+          const notch = 1 - 0.08 * Math.exp(-Math.pow(u * 4.2, 2)) * Math.pow(v, 2.2);
+          const angle = layerAngleOffset + u * petalArcWidth * (0.45 + 0.55 * edgeShape);
+
+          // Organic micro ruffle on outer lip
+          const ruffle = Math.sin(u * 6.5 + layer * 1.7) * Math.pow(v, 2.5) * 0.095 * (0.4 + lt * 0.8);
+
+          // 1) CLOSED BUD STATE (tight overlapping cup)
+          const budRadius = (0.14 + lt * 0.82) * (0.28 + 0.78 * Math.sin(v * Math.PI * 0.62));
+          const budCupHeight = v * (1.28 + lt * 0.68) - Math.pow(v, 2.2) * (0.18 + lt * 0.14);
+          const budCurl = Math.pow(v, 3.0) * (0.04 + lt * 0.24); // gentle top flare
+          const br = budRadius + budCurl + ruffle * 0.35;
+          const bx = br * Math.cos(angle) - 0.08;
+          const bz = br * Math.sin(angle);
+          const by = petalHeadCenterY - 0.45 + budCupHeight;
+
+          // 2) FULL BLOOM STATE (dramatically unfurled outer petals)
+          const bloomTilt = Math.pow(lt, 1.12) * 1.18; // Outer petals tilt far outward
+          const openRadius = (0.18 + lt * 2.15) * (0.35 + 0.72 * Math.pow(v, 0.76)) * notch;
+          const lipCurlDown = Math.pow(v, 2.65) * (0.28 + lt * 1.05); // Iconic rose edge curl
+          const petalHeight = v * (1.35 + lt * 0.45) * Math.cos(bloomTilt * 0.78) - lipCurlDown * 0.65;
+          const or = openRadius * Math.sin(0.38 + bloomTilt * 0.65) + v * Math.pow(lt, 1.2) * 0.95 + ruffle;
+          const ox = or * Math.cos(angle) - 0.08;
+          const oz = or * Math.sin(angle);
+          const oy = petalHeadCenterY - 0.2 + petalHeight - Math.pow(lt, 1.55) * 0.55;
+
+          // 3) SWARM STATE (wide horizontal drifting stream like viral code video)
+          const sx = (Math.random() - 0.5) * 26.0;
+          const sy = (Math.random() - 0.5) * 7.5 + (lt - 0.5) * 1.8;
+          const sz = (Math.random() - 0.5) * 16.0;
+
+          // Color gradient: deep velvety core -> luminous pink mid -> blush white-pink edge
+          const colorMix = Math.min(1, Math.max(0, lt * 0.52 + v * 0.48 + (Math.abs(u) * 0.14)));
+          const pal = PALETTES.rose;
+          if (colorMix < 0.52) {
+            tempColor.copy(pal.core).lerp(pal.mid, colorMix / 0.52);
+          } else {
+            tempColor.copy(pal.mid).lerp(pal.edge, (colorMix - 0.52) / 0.48);
+          }
+
+          // Slightly brighter particles on the very tip/rim of each petal
+          const isRim = v > 0.88 || Math.abs(u) > 0.86;
+          const size = isRim ? (0.095 + Math.random() * 0.065) : (0.06 + Math.random() * 0.06);
+
+          pushParticle({
+            sx, sy, sz,
+            bx, by, bz,
+            ox, oy, oz,
+            r: tempColor.r, g: tempColor.g, b: tempColor.b,
+            size,
+            delay: (1 - lt) * 0.35 + Math.random() * 0.38,
+            isPetal: true,
+            colorMix,
+            asciiProb: 0.48
+          });
+        }
+      }
+
+      // --- B. Generate Graceful Curved Green Stem + Calyx + Thorns ---
+      for (let i = 0; i < STEM_COUNT; i++) {
+        const t = Math.random();
+        const center = getStemCenter(t);
+        const angle = Math.random() * Math.PI * 2;
+
+        // Flare out into the green calyx cup near the very top (t > 0.9)
+        const isCalyx = t > 0.9;
+        const radius = isCalyx
+          ? 0.12 + ((t - 0.9) / 0.1) * 0.48
+          : 0.075 + (1 - t) * 0.032;
+
+        const rRand = radius * (0.65 + Math.random() * 0.38);
+        let x = center.x + Math.cos(angle) * rRand;
+        let z = center.z + Math.sin(angle) * rRand;
+        let y = center.y;
+
+        // Add subtle sharp thorns along the stem
+        if (i % 190 === 0 && t > 0.2 && t < 0.78) {
+          const thornDir = (Math.floor(i / 190) % 2 === 0) ? 1 : -1;
+          x += thornDir * 0.22;
+          y += 0.05;
+        }
+
+        const shade = Math.random();
+        tempColor.copy(STEM_COLORS.dark).lerp(
+          shade > 0.65 ? STEM_COLORS.bright : STEM_COLORS.mid,
+          shade
+        );
+
+        pushParticle({
+          sx: (Math.random() - 0.5) * 22.0,
+          sy: (Math.random() - 0.5) * 6.5 - 2.2,
+          sz: (Math.random() - 0.5) * 14.0,
+          bx: x, by: y, bz: z,
+          ox: x, oy: y, oz: z,
+          r: tempColor.r, g: tempColor.g, b: tempColor.b,
+          size: 0.065 + Math.random() * 0.05,
+          delay: 0.12 + (1 - t) * 0.42 + Math.random() * 0.2,
+          isPetal: false,
+          colorMix: 0,
+          asciiProb: 0.42
+        });
+      }
+
+      // --- C. Generate Two Veined, Serrated Leaves ---
+      function generateLeaf(stemT, sideSign, pitchAngle, yawOffset) {
+        const attach = getStemCenter(stemT);
+        for (let i = 0; i < LEAF_COUNT; i++) {
+          const u = Math.random(); // 0 (petiole base) -> 1 (leaf tip)
+          const vRaw = Math.random() * 2 - 1; // -1..1 across leaf width
+          const leafWidthProfile = Math.sin(Math.pow(u, 0.72) * Math.PI) * 0.72;
+          // Serrated saw-tooth leaf edge modulation
+          const serration = 1 + 0.11 * Math.sin(u * 26.0);
+          const halfW = leafWidthProfile * serration;
+          const v = vRaw * halfW;
+
+          // Subtle raised central vein & outward curve
+          const arch = Math.sin(u * Math.PI * 0.92) * 0.28 - u * 0.35;
+          const veinCup = Math.abs(vRaw) * 0.11;
+
+          // Local leaf coordinates
+          let lx = sideSign * (u * 2.15 + 0.08);
+          let ly = arch + veinCup + u * Math.sin(pitchAngle);
+          let lz = v;
+
+          // Rotate leaf slightly around Y for graceful 3D depth
+          const cosY = Math.cos(yawOffset);
+          const sinY = Math.sin(yawOffset);
+          const rx = lx * cosY - lz * sinY;
+          const rz = lx * sinY + lz * cosY;
+
+          const bx = attach.x + rx;
+          const by = attach.y + ly;
+          const bz = attach.z + rz;
+
+          // Highlight the central vein and serrated edge
+          const isVein = Math.abs(vRaw) < 0.09;
+          const isEdge = Math.abs(vRaw) > 0.86;
+          if (isVein || isEdge) {
+            tempColor.copy(STEM_COLORS.bright).lerp(STEM_COLORS.thorn, 0.45);
+          } else {
+            tempColor.copy(STEM_COLORS.dark).lerp(STEM_COLORS.mid, 0.35 + u * 0.55);
+          }
+
+          pushParticle({
+            sx: (Math.random() - 0.5) * 24.0,
+            sy: (Math.random() - 0.5) * 7.0 - 1.5,
+            sz: (Math.random() - 0.5) * 14.0,
+            bx, by, bz,
+            ox: bx, oy: by, oz: bz,
+            r: tempColor.r, g: tempColor.g, b: tempColor.b,
+            size: isVein ? 0.08 : 0.062 + Math.random() * 0.045,
+            delay: 0.28 + u * 0.35 + Math.random() * 0.22,
+            isPetal: false,
+            colorMix: 0,
+            asciiProb: 0.45
+          });
+        }
+      }
+
+      generateLeaf(0.46, 1, 0.32, -0.35);  // Upper right graceful leaf
+      generateLeaf(0.28, -1, 0.18, 0.42);  // Lower left graceful leaf
+
+      // --- D. Subtle Ambient Floating Stardust ---
+      for (let i = 0; i < AMBIENT_COUNT; i++) {
+        const ax = (Math.random() - 0.5) * 18.0;
+        const ay = (Math.random() - 0.5) * 11.0;
+        const az = (Math.random() - 0.5) * 14.0;
+        tempColor.copy(PALETTES.rose.edge);
+
+        pushParticle({
+          sx: ax * 1.4, sy: ay, sz: az * 1.3,
+          bx: ax, by: ay, bz: az,
+          ox: ax, oy: ay, oz: az,
+          r: tempColor.r * 0.45,
+          g: tempColor.g * 0.45,
+          b: tempColor.b * 0.45,
+          size: 0.045 + Math.random() * 0.04,
+          delay: Math.random() * 0.6,
+          isPetal: true,
+          colorMix: 0.92,
+          asciiProb: 0.55
+        });
+      }
+
+      // =========================================================================
+      // 5. BUILD THREE.JS BUFFER GEOMETRY & CUSTOM SHADER MATERIAL
+      // =========================================================================
+      const totalParticles = positions.length / 3;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('aColor', new THREE.Float32BufferAttribute(colors, 3));
+      geometry.setAttribute('aSize', new THREE.Float32BufferAttribute(sizes, 1));
+      geometry.setAttribute('aCharIndex', new THREE.Float32BufferAttribute(charIndices, 1));
+      geometry.setAttribute('aIsAscii', new THREE.Float32BufferAttribute(isAsciiFlags, 1));
+
+      const shaderUniforms = {
+        uDotTexture: { value: dotTexture },
+        uAsciiTexture: { value: asciiAtlasTexture },
+        uCharCount: { value: ASCII_CHARS.length },
+        uRenderMode: { value: 2.0 }, // 0 = particles, 1 = ascii, 2 = hybrid
+        uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+        uOpacity: { value: 0.92 }
+      };
+
+      const material = new THREE.ShaderMaterial({
+        uniforms: shaderUniforms,
+        vertexShader: `
+          attribute vec3 aColor;
+          attribute float aSize;
+          attribute float aCharIndex;
+          attribute float aIsAscii;
+
+          uniform float uPixelRatio;
+          uniform float uRenderMode;
+
+          varying vec3 vColor;
+          varying float vCharIndex;
+          varying float vUseAscii;
+
+          void main() {
+            vColor = aColor;
+            vCharIndex = aCharIndex;
+
+            if (uRenderMode < 0.5) {
+              vUseAscii = 0.0;
+            } else if (uRenderMode < 1.5) {
+              vUseAscii = 1.0;
+            } else {
+              vUseAscii = aIsAscii;
+            }
+
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            float sizeBoost = vUseAscii > 0.5 ? 2.15 : 1.0;
+            gl_PointSize = aSize * sizeBoost * uPixelRatio * (340.0 / -mvPosition.z);
+            gl_PointSize = clamp(gl_PointSize, 1.5, 42.0);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uDotTexture;
+          uniform sampler2D uAsciiTexture;
+          uniform float uCharCount;
+          uniform float uOpacity;
+
+          varying vec3 vColor;
+          varying float vCharIndex;
+          varying float vUseAscii;
+
+          void main() {
+            vec4 texColor;
+            if (vUseAscii > 0.5) {
+              vec2 uv = gl_PointCoord;
+              uv.x = (uv.x + vCharIndex) / uCharCount;
+              texColor = texture2D(uAsciiTexture, uv);
+            } else {
+              texColor = texture2D(uDotTexture, gl_PointCoord);
+            }
+
+            if (texColor.a < 0.06) discard;
+            gl_FragColor = vec4(vColor * texColor.rgb * 1.15, texColor.a * uOpacity);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+
+      const particleSystem = new THREE.Points(geometry, material);
+      roseGroup.add(particleSystem);
+
+      // =========================================================================
+      // 6. EASING FUNCTIONS & PALETTE UPDATER
+      // =========================================================================
+      function easeInOutCubic(t) {
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutQuint(t) {
+        return 1 - Math.pow(1 - t, 5);
+      }
+
+      function applyPalette(key) {
+        currentPaletteKey = key;
+        const pal = PALETTES[key];
+        const colAttr = geometry.attributes.aColor;
+        const arr = colAttr.array;
+        const c = new THREE.Color();
+
+        for (let i = 0; i < totalParticles; i++) {
+          if (isPetalFlags[i] === 1) {
+            const mix = colorMixes[i];
+            if (mix < 0.52) {
+              c.copy(pal.core).lerp(pal.mid, mix / 0.52);
+            } else {
+              c.copy(pal.mid).lerp(pal.edge, (mix - 0.52) / 0.48);
+            }
+            const idx = i * 3;
+            arr[idx] = c.r;
+            arr[idx + 1] = c.g;
+            arr[idx + 2] = c.b;
+          }
+        }
+        colAttr.needsUpdate = true;
+
+        // Update UI accent radial glow
+        container.style.background = `radial-gradient(circle at 50% 45%, ${pal.glowRgba} 0%, rgba(5, 5, 8, 1) 68%)`;
+        document.getElementById('phase-dot').style.backgroundColor = pal.accent;
+      }
+
+      // =========================================================================
+      // 7. UI CONTROLS & EVENT LISTENERS
+      // =========================================================================
+      const phaseLabel = document.getElementById('phase-label');
+      const bloomSlider = document.getElementById('bloom-slider');
+      const bloomValue = document.getElementById('bloom-value');
+      const replayBtn = document.getElementById('btn-replay');
+      const styleButtons = document.querySelectorAll('.style-btn');
+      const swatchButtons = document.querySelectorAll('.swatch-btn');
+
+      replayBtn.addEventListener('click', () => {
+        animTime = 0;
+        manualBloomOverride = null;
+        bloomSlider.value = 0;
+        bloomValue.textContent = '0%';
+      });
+
+      bloomSlider.addEventListener('input', (e) => {
+        const val = parseFloat(e.target.value);
+        manualBloomOverride = val / 100;
+        bloomValue.textContent = `${Math.round(val)}%`;
+        // Jump straight past assembly if user drags slider during swarm
+        if (animTime < T_ASSEMBLE_END) {
+          animTime = T_ASSEMBLE_END;
+        }
+      });
+
+      styleButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          styleButtons.forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          currentMode = btn.dataset.mode;
+          shaderUniforms.uRenderMode.value =
+            currentMode === 'particles' ? 0.0 : currentMode === 'ascii' ? 1.0 : 2.0;
+        });
+      });
+
+      swatchButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          swatchButtons.forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          applyPalette(btn.dataset.palette);
+        });
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        shaderUniforms.uPixelRatio.value = Math.min(window.devicePixelRatio, 2);
+      });
+
+      // =========================================================================
+      // 8. MAIN 60FPS ANIMATION LOOP (3-Phase Sequence)
+      // =========================================================================
+      const posAttr = geometry.attributes.position;
+      const posArr = posAttr.array;
+
+      function animate() {
+        requestAnimationFrame(animate);
+
+        const dt = Math.min(clock.getDelta(), 0.05);
+        animTime += dt;
+
+        // Calculate automatic bloom factor (0..1)
+        let bloomFactor = 0;
+        if (manualBloomOverride !== null) {
+          bloomFactor = manualBloomOverride;
+          phaseLabel.textContent = `Manual · Bloom ${Math.round(bloomFactor * 100)}%`;
+        } else if (animTime < T_SWARM_END) {
+          bloomFactor = 0;
+          phaseLabel.textContent = 'Phase 1 · Swarm';
+        } else if (animTime < T_ASSEMBLE_END) {
+          bloomFactor = 0;
+          phaseLabel.textContent = 'Phase 2 · Assembling';
+        } else if (animTime < T_BLOOM_END) {
+          const rawB = (animTime - T_ASSEMBLE_END) / (T_BLOOM_END - T_ASSEMBLE_END);
+          bloomFactor = easeInOutCubic(Math.min(1, rawB));
+          bloomSlider.value = (bloomFactor * 100).toFixed(1);
+          bloomValue.textContent = `${Math.round(bloomFactor * 100)}%`;
+          phaseLabel.textContent = 'Phase 3 · Blooming';
+        } else {
+          // Gentle organic breathing at full bloom
+          const breathe = 0.94 + 0.06 * Math.sin((animTime - T_BLOOM_END) * 0.85);
+          bloomFactor = breathe;
+          bloomSlider.value = (bloomFactor * 100).toFixed(1);
+          bloomValue.textContent = `${Math.round(bloomFactor * 100)}%`;
+          phaseLabel.textContent = 'Full Bloom · Interactive';
+        }
+
+        // Update all particle positions on CPU with ultra-fast flat typed array math
+        for (let i = 0; i < totalParticles; i++) {
+          const idx = i * 3;
+          const phase = oscPhases[i];
+          const delay = morphDelays[i];
+
+          // Target position interpolated between closed bud and full bloom
+          const tx = budPositions[idx] + (bloomPositions[idx] - budPositions[idx]) * bloomFactor;
+          const ty = budPositions[idx + 1] + (bloomPositions[idx + 1] - budPositions[idx + 1]) * bloomFactor;
+          const tz = budPositions[idx + 2] + (bloomPositions[idx + 2] - budPositions[idx + 2]) * bloomFactor;
+
+          if (animTime < T_SWARM_END) {
+            // Phase 1: Drifting horizontal swarm of glowing code/stardust
+            const driftX = Math.sin(animTime * 0.65 + phase) * 1.4;
+            const driftY = Math.cos(animTime * 0.45 + phase * 1.3) * 0.42;
+            const driftZ = Math.sin(animTime * 0.4 + phase * 0.7) * 0.75;
+
+            posArr[idx] = swarmPositions[idx] + driftX;
+            posArr[idx + 1] = swarmPositions[idx + 1] + driftY;
+            posArr[idx + 2] = swarmPositions[idx + 2] + driftZ;
+          } else if (animTime < T_ASSEMBLE_END) {
+            // Phase 2: Smooth organic wave morph from swarm -> closed 3D rosebud
+            const totalMorphDur = T_ASSEMBLE_END - T_SWARM_END;
+            const localT = (animTime - T_SWARM_END) / totalMorphDur;
+            const staggered = Math.max(0, Math.min(1, (localT - delay * 0.35) / (1 - delay * 0.35)));
+            const e = easeOutQuint(staggered);
+
+            const swirl = Math.sin(e * Math.PI) * 0.55;
+            posArr[idx] = swarmPositions[idx] + (tx - swarmPositions[idx]) * e + Math.cos(phase) * swirl;
+            posArr[idx + 1] = swarmPositions[idx + 1] + (ty - swarmPositions[idx + 1]) * e;
+            posArr[idx + 2] = swarmPositions[idx + 2] + (tz - swarmPositions[idx + 2]) * e + Math.sin(phase) * swirl;
+          } else {
+            // Phase 3: Blooming + delicate living micro-motion
+            const micro = 0.012;
+            posArr[idx] = tx + Math.sin(animTime * 1.1 + phase) * micro;
+            posArr[idx + 1] = ty + Math.cos(animTime * 0.9 + phase) * micro;
+            posArr[idx + 2] = tz + Math.sin(animTime * 1.0 + phase * 1.4) * micro;
+          }
+        }
+        posAttr.needsUpdate = true;
+
+        // Graceful slow rotation & gentle vertical float
+        roseGroup.rotation.y += dt * 0.14;
+        roseGroup.position.y = Math.sin(animTime * 0.7) * 0.08;
+
+        controls.update();
+        renderer.render(scene, camera);
+      }
+
+      // Initialize palette and start animation loop on load
+      applyPalette('rose');
+      animate();
+    })();
+  </script>
+</body>
+</html>
